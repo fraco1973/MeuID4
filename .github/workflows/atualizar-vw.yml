@@ -29,16 +29,18 @@ jobs:
           pip install carconnectivity carconnectivity-cli carconnectivity-connector-vw-eu-data-act
 
       - name: 4. Descarregar gerador de dashboard
-        run: |
-          git clone --depth 1 https://github.com temp_dash
-          cp temp_dash/build_dashboard.py .
-          rm -rf temp_dash
+        uses: actions/checkout@v4
+        with:
+          repository: muanton/vw-eu-data-act-dashboard
+          path: temp_dash
 
       - name: 5. Recolher dados do portal VW
         env:
           VW_USER: ${{ secrets.VW_EMAIL }}
           VW_PASS: ${{ secrets.VW_PASSWORD }}
         run: |
+          cp temp_dash/build_dashboard.py .
+          rm -rf temp_dash
           mkdir -p dados
           cat <<EOF > config.json
           {
