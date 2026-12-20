@@ -76,12 +76,13 @@ jobs:
           if ls ./dados/*.json 1> /dev/null 2>&1; then
             python3 build_dashboard.py ./dados/*.json -o index.html
           else
-            echo "Nenhum ficheiro JSON encontrado hoje. O portal VW pode ainda estar a preparar o pacote."
+            echo "Nenhum ficheiro JSON encontrado hoje."
           fi
 
       - name: 7. Guardar histórico e atualizar página do Dashboard
         run: |
           rm -f build_dashboard.py
+          rm -f ./dados/*.json
           git config --local user.email "github-actions[bot]@https://github.com"
           git config --local user.name "GitHub Actions"
           git add -A
