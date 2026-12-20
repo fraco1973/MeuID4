@@ -1,0 +1,80 @@
+name: Atualizar Dashboard VW EU Data Act
+
+on:
+  schedule:
+    # Corre todos os dias às 07:00 UTC
+    - cron: '0 7 * * *'
+  workflow_dispatch:
+    # Permite executar manualmente clicando num botão no GitHub
+
+permissions:
+  contents: write
+
+jobs:
+  recolher-e-gerar:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: 1. Preparar repositório
+        uses: actions/checkout@v4
+
+      - name: 2. Configurar Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: 3. Instalar bibliotecas necessárias
+        run: |
+          python -m pip install --upgrade pip
+          pip install carconnectivity carconnectivity-cli carconnectivity-connector-vw-eu-data-act
+
+      - name: 4. Descarregar gerador de dashboard
+        run: |
+          curl -sL https://githubusercontent.com -o build_dashboard.py
+
+      - name: 5. Recolher dados do portal VW
+        env:
+          VW_USER: ${{ secrets.VW_EMAIL }}
+          VW_PASS: ${{ secrets.VW_PASSWORD }}
+        run: |
+          mkdir -p dados
+          cat <<EOF > config.json
+          {
+            "carConnectivity": {
+              "log_level": "info",
+              "connectors": [
+                {
+                  "type": "vw_eu_data_act",
+                  "config": {
+                    "brand": "volkswagen",
+                    "username": "$VW_USER",
+                    "password": "$VW_PASS",
+                    "download_dir": "./dados"
+                  }
+                }
+              ]
+            }
+          }
+          EOF
+          # Executa a recolha durante 45 segundos para autenticar e baixar o ficheiro ZIP/JSON
+          timeout 45s carconnectivity-cli config.json list || true
+          rm -f config.json
+
+      - name: 6. Extrair e construir o Dashboard HTML
+        run: |
+          # Descompacta eventuais ficheiros ZIP descarregados para a pasta dados
+          find ./dados -name "*.zip" -exec unzip -o {} -d ./dados \;
+          
+          # Gera o ficheiro index.html com todos os ficheiros JSON acumulados
+          if ls ./dados/*.json 1> /dev/null 2>&1; then
+            python3 build_dashboard.py ./dados/*.json -o index.html
+          else
+            echo "Nenhum dado novo encontrado hoje."
+          fi
+
+      - name: 7. Guardar histórico e atualizar página do Dashboard
+        run: |
+          git config --local user.email "github-actions[bot]@https://github.com"
+          git config --local user.name "GitHub Actions"
+          git add dados/ index.html
+          git diff --quiet && git diff --staged --quiet || (git commit -m "Atualização diária VW: $(date +'%Y-%m-%d')" && git push)
