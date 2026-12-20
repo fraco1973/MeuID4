@@ -30,7 +30,9 @@ jobs:
 
       - name: 4. Descarregar gerador de dashboard
         run: |
-          curl -sL https://githubusercontent.com -o build_dashboard.py
+          git clone --depth 1 https://github.com temp_dash
+          cp temp_dash/build_dashboard.py .
+          rm -rf temp_dash
 
       - name: 5. Recolher dados do portal VW
         env:
