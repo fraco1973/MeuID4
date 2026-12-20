@@ -66,6 +66,9 @@ jobs:
 
       - name: 6. Extrair e construir o Dashboard HTML
         run: |
+          # Mostra que ficheiros foram descarregados da Volkswagen
+          ls -la ./dados
+          
           # Descompacta eventuais ficheiros ZIP descarregados para a pasta dados
           find ./dados -name "*.zip" -exec unzip -o {} -d ./dados \;
           
@@ -73,12 +76,13 @@ jobs:
           if ls ./dados/*.json 1> /dev/null 2>&1; then
             python3 build_dashboard.py ./dados/*.json -o index.html
           else
-            echo "Nenhum dado novo encontrado hoje."
+            echo "Nenhum ficheiro JSON encontrado hoje. O portal VW pode ainda estar a preparar o pacote."
           fi
 
       - name: 7. Guardar histórico e atualizar página do Dashboard
         run: |
+          rm -f build_dashboard.py
           git config --local user.email "github-actions[bot]@https://github.com"
           git config --local user.name "GitHub Actions"
-          git add dados/ index.html
+          git add -A
           git diff --quiet && git diff --staged --quiet || (git commit -m "Atualização diária VW: $(date +'%Y-%m-%d')" && git push)
