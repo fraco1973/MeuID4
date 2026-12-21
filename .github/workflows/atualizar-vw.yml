@@ -60,21 +60,17 @@ jobs:
             }
           }
           EOF
-          # Executa a recolha durante 45 segundos para autenticar e baixar o ficheiro ZIP/JSON
-          timeout 45s carconnectivity-cli config.json list || true
+          # Fecha obrigatoriamente aos 45 segundos sem ficar pendurado
+          timeout -k 5 45s carconnectivity-cli config.json list || true
           rm -f config.json
 
       - name: 6. Extrair e construir o Dashboard HTML e CSVs
         run: |
-          ls -la ./dados
           find ./dados -name "*.zip" -exec unzip -o {} -d ./dados \;
           if ls ./dados/*.json 1> /dev/null 2>&1; then
-            # Gera o dashboard com cálculo de custos em € e cria os ficheiros CSV para Excel
             python3 build_dashboard.py ./dados/*.json -o index.html --csv --price-kwh 0.18 --currency "€"
-            
-            # Mostra no registo onde os CSVs foram criados e junta tudo no ZIP
-            find . -maxdepth 3 -name "*.csv" -print
-            zip -9 dashboard_vw.zip index.html $(find . -maxdepth 3 -name "*.csv")
+            # Usa compressão rápida (-1) para não demorar minutos a compactar
+            zip -1 dashboard_vw.zip index.html $(find . -maxdepth 3 -name "*.csv")
           else
             echo "Nenhum ficheiro JSON encontrado hoje."
           fi
