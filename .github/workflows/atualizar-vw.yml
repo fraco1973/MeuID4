@@ -66,13 +66,8 @@ jobs:
 
       - name: 6. Extrair e construir o Dashboard HTML
         run: |
-          # Mostra que ficheiros foram descarregados da Volkswagen
           ls -la ./dados
-          
-          # Descompacta eventuais ficheiros ZIP descarregados para a pasta dados
           find ./dados -name "*.zip" -exec unzip -o {} -d ./dados \;
-          
-          # Gera o ficheiro index.html com todos os ficheiros JSON acumulados
           if ls ./dados/*.json 1> /dev/null 2>&1; then
             python3 build_dashboard.py ./dados/*.json -o index.html
           else
@@ -87,3 +82,18 @@ jobs:
           git config --local user.name "GitHub Actions"
           git add -A
           git diff --quiet && git diff --staged --quiet || (git commit -m "Atualização diária VW: $(date +'%Y-%m-%d')" && git push)
+
+      - name: 8. Enviar Dashboard atualizado por e-mail
+        if: hashFiles('index.html') != ''
+        uses: dawidd6/action-send-mail@v3
+        with:
+          server_address: https://gmail.com
+          server_port: 465
+          secure: true
+          username: ${{ secrets.EMAIL_USER }}
+          password: ${{ secrets.EMAIL_PASS }}
+          subject: "Dashboard VW Atualizado - ${{ github.event.repository.updated_at }}"
+          to: ${{ secrets.EMAIL_USER }}
+          from: "GitHub VW Dashboard <${{ secrets.EMAIL_USER }}>"
+          body: "Segue em anexo o relatório diário atualizado do seu Volkswagen. Basta clicar no ficheiro index.html para abrir no navegador."
+          attachments: index.html
