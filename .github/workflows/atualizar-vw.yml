@@ -64,14 +64,16 @@ jobs:
           timeout 45s carconnectivity-cli config.json list || true
           rm -f config.json
 
-      - name: 6. Extrair e construir o Dashboard HTML
+      - name: 6. Extrair e construir o Dashboard HTML e CSVs
         run: |
           ls -la ./dados
           find ./dados -name "*.zip" -exec unzip -o {} -d ./dados \;
           if ls ./dados/*.json 1> /dev/null 2>&1; then
-            python3 build_dashboard.py ./dados/*.json -o index.html
-            # Compacta o index.html num ficheiro ZIP leve para envio por e-mail
-            zip -9 dashboard_vw.zip index.html
+            # Gera o dashboard com cálculo de custos em € e cria os ficheiros CSV para Excel
+            python3 build_dashboard.py ./dados/*.json -o index.html --csv --price-kwh 0.12 --currency "€"
+            
+            # Compacta o index.html e todos os CSVs gerados num único ZIP para o e-mail
+            zip -9 dashboard_vw.zip index.html *.csv
           else
             echo "Nenhum ficheiro JSON encontrado hoje."
           fi
@@ -85,7 +87,7 @@ jobs:
           git add -A
           git diff --quiet && git diff --staged --quiet || (git commit -m "Atualização diária VW: $(date +'%Y-%m-%d')" && git push)
 
-      - name: 8. Enviar Dashboard atualizado por e-mail
+      - name: 8. Enviar Dashboard e CSVs por e-mail
         if: hashFiles('dashboard_vw.zip') != ''
         uses: dawidd6/action-send-mail@v3
         with:
@@ -94,8 +96,8 @@ jobs:
           secure: true
           username: ${{ secrets.EMAIL_USER }}
           password: ${{ secrets.EMAIL_PASS }}
-          subject: "Dashboard VW Atualizado"
+          subject: "Dashboard VW Atualizado + Excel CSV"
           to: ${{ secrets.EMAIL_USER }}
           from: "GitHub VW Dashboard <${{ secrets.EMAIL_USER }}>"
-          body: "Segue em anexo o relatório diário atualizado do seu Volkswagen (dashboard_vw.zip). Basta extrair e abrir o ficheiro index.html no navegador."
+          body: "Segue em anexo o relatório diário do seu Volkswagen (dashboard_vw.zip), contendo o painel visual (index.html) e as tabelas limpas em CSV prontas a abrir no Excel."
           attachments: dashboard_vw.zip
