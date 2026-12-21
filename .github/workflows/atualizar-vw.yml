@@ -70,10 +70,11 @@ jobs:
           find ./dados -name "*.zip" -exec unzip -o {} -d ./dados \;
           if ls ./dados/*.json 1> /dev/null 2>&1; then
             # Gera o dashboard com cálculo de custos em € e cria os ficheiros CSV para Excel
-            python3 build_dashboard.py ./dados/*.json -o index.html --csv --price-kwh 0.12 --currency "€"
+            python3 build_dashboard.py ./dados/*.json -o index.html --csv --price-kwh 0.18 --currency "€"
             
-            # Compacta o index.html e todos os CSVs gerados num único ZIP para o e-mail
-            zip -9 dashboard_vw.zip index.html *.csv
+            # Mostra no registo onde os CSVs foram criados e junta tudo no ZIP
+            find . -maxdepth 3 -name "*.csv" -print
+            zip -9 dashboard_vw.zip index.html $(find . -maxdepth 3 -name "*.csv")
           else
             echo "Nenhum ficheiro JSON encontrado hoje."
           fi
