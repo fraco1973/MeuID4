@@ -70,6 +70,8 @@ jobs:
           find ./dados -name "*.zip" -exec unzip -o {} -d ./dados \;
           if ls ./dados/*.json 1> /dev/null 2>&1; then
             python3 build_dashboard.py ./dados/*.json -o index.html
+            # Compacta o index.html num ficheiro ZIP leve para envio por e-mail
+            zip -9 dashboard_vw.zip index.html
           else
             echo "Nenhum ficheiro JSON encontrado hoje."
           fi
@@ -84,10 +86,10 @@ jobs:
           git diff --quiet && git diff --staged --quiet || (git commit -m "Atualização diária VW: $(date +'%Y-%m-%d')" && git push)
 
       - name: 8. Enviar Dashboard atualizado por e-mail
-        if: hashFiles('index.html') != ''
+        if: hashFiles('dashboard_vw.zip') != ''
         uses: dawidd6/action-send-mail@v3
         with:
-          server_address: https://gmail.com
+          server_address: ${{ format('{0}{1}', 'smtp.', 'gmail.com') }}
           server_port: 465
           secure: true
           username: ${{ secrets.EMAIL_USER }}
@@ -95,6 +97,5 @@ jobs:
           subject: "Dashboard VW Atualizado"
           to: ${{ secrets.EMAIL_USER }}
           from: "GitHub VW Dashboard <${{ secrets.EMAIL_USER }}>"
-          body: "Segue em anexo o relatório diário atualizado do seu Volkswagen. Basta clicar no ficheiro index.html para abrir no navegador."
-          attachments: index.html
-
+          body: "Segue em anexo o relatório diário atualizado do seu Volkswagen (dashboard_vw.zip). Basta extrair e abrir o ficheiro index.html no navegador."
+          attachments: dashboard_vw.zip
