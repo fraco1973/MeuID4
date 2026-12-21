@@ -1,0 +1,12 @@
+timestamp_utc,kind,event,detail,confidence
+2026-12-20T10:07:21+00:00,vehicle report,Charging State Report,VEHICLE_INITIATED,observed
+2026-12-20T07:01:20+00:00,vehicle report,Charging Profile Timer State Report,VEHICLE_INITIATED,observed
+2026-12-20T07:01:20+00:00,vehicle report,Bidirectional Charging Report,VEHICLE_INITIATED,observed
+2026-12-20T07:01:20+00:00,vehicle report,Charging Plug Report,VEHICLE_INITIATED,observed
+2026-12-20T06:50:10+00:00,vehicle report,Charging Settings Report,CMS_SET_CHARGING,observed
+2026-12-19T16:27:19+00:00,vehicle report,Bccm State Report,BCCM_SETTINGS_REPORT · VEHICLE_INITIATED,observed
+2026-12-19T16:27:19+00:00,vehicle report,Bccm Settings Report,BCCM_SETTINGS_REPORT · VEHICLE_INITIATED,observed
+2026-12-19T16:27:19+00:00,vehicle report,Cms Options Report,BCCM_SETTINGS_REPORT · VEHICLE_INITIATED,observed
+2026-11-29T19:24:32+00:00,error,Charging Error Report,VEHICLE_INITIATED · App_RBC_FailedChargeInfrastructure · 28,observed
+2026-11-18T18:59:12+00:00,remote action,Unlock all doors,Success,observed
+2026-10-24T09:15:51+00:00,remote action,Unlock all doors,Success,observed
