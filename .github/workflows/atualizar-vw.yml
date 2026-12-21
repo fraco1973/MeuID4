@@ -92,8 +92,9 @@ jobs:
           secure: true
           username: ${{ secrets.EMAIL_USER }}
           password: ${{ secrets.EMAIL_PASS }}
-          subject: "Dashboard VW Atualizado - ${{ github.event.repository.updated_at }}"
+          subject: "Dashboard VW Atualizado"
           to: ${{ secrets.EMAIL_USER }}
           from: "GitHub VW Dashboard <${{ secrets.EMAIL_USER }}>"
           body: "Segue em anexo o relatório diário atualizado do seu Volkswagen. Basta clicar no ficheiro index.html para abrir no navegador."
           attachments: index.html
+
