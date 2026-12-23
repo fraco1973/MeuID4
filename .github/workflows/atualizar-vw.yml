@@ -61,7 +61,7 @@ jobs:
           import glob, json, base64
           files = sorted(glob.glob("./dados/extraidos/**/*.json", recursive=True))
           if not files: exit(0)
-          info = {"km": "N/D", "soc": "N/D", "temp": "N/D", "range": "N/D", "b12_v": "N/D", "b12_soh": "N/D", "b12_soc": "N/D", "cmax": 0.0, "cmin": 0.0, "lat": None, "lon": None, "ts": "N/D", "tsoc": "N/D"}
+          info = {"km": "N/D", "soc": "N/D", "temp": "N/D", "range": "N/D", "b12_v": "N/D", "b12_soh": "N/D", "b12_soc": "N/D", "cmax": 0.0, "cmin": 0.0, "lat": None, "lon": None, "ts": "N/D", "tsoc": "N/D", "tdist": "N/D", "ttime": "N/D", "tcons": "N/D", "tspd": "N/D", "mdays": "N/D", "mkm": "N/D"}
           for fp in files:
               try: content = json.load(open(fp, "r", encoding="utf-8"))
               except Exception: continue
@@ -77,6 +77,12 @@ jobs:
                   elif fn == "battery_level_HV.value": info["soc"] = val.replace(".0", "")
                   elif fn == "outdoor_temperature.outdoor_temperature": info["temp"] = val
                   elif fn == "settings.target_soc": info["tsoc"] = val
+                  elif fn == "short_trip.trip_distance": info["tdist"] = val
+                  elif fn == "short_trip.travel_time": info["ttime"] = val
+                  elif fn == "short_trip.average_electric_engine_consumption": info["tcons"] = val
+                  elif fn == "short_trip.average_speed": info["tspd"] = val
+                  elif "due_in_time.current_value" in fn: info["mdays"] = val
+                  elif "due_in_distance.current_value" in fn: info["mkm"] = val
                   elif fn == "location.latitude.value":
                       try: info["lat"] = int(val) / 1000000.0
                       except Exception: pass
@@ -110,10 +116,10 @@ jobs:
           gbase = "".join(["https://", "www.", "google.", "com/maps?q="])
           murl = f"{gbase}{d[\"lat\"]},{d[\"lon\"]}" if d["lat"] and d["lon"] else ""
           mlink = f"{LT}a href=\"{murl}\" target=\"_blank\" style=\"background:#0052cc;color:#fff;padding:6px 12px;border-radius:6px;text-decoration:none;font-weight:bold;font-size:13px;\"{GT}Ver Localizacao GPS{LT}/a{GT}" if murl else ""
-          cs, ls, vs = "background:#fff;padding:10px 14px;border-radius:6px;border:1px solid #e1e4e8;", "font-size:12px;color:#57606a;margin-bottom:4px;", "font-size:16px;font-weight:bold;color:#1f2328;"
+          cs, ls, vs = "background:#fff;padding:10px 14px;border-radius:6px;border:1px solid #e1e4e8;", "font-size:12px;color:#57606a;margin-bottom:4px;", "font-size:15px;font-weight:bold;color:#1f2328;"
           card = lambda t, v: f"{LT}div style=\"{cs}\"{GT}{LT}div style=\"{ls}\"{GT}{t}{LT}/div{GT}{LT}div style=\"{vs}\"{GT}{v}{LT}/div{GT}{LT}/div{GT}"
-          cards = card("Quilometragem Atual", f"{d[\"km\"]} km") + card("Bateria HV / Autonomia", f"{d[\"soc\"]}% ({d[\"range\"]} km | Limite {d[\"tsoc\"]}%)") + card("Bateria Auxiliar 12V", f"{d[\"b12_v\"]} V (Saude {d[\"b12_soh\"]}% | Carga {d[\"b12_soc\"]}%)") + card("Celulas HV e Temp. Exterior", f"Diff {dmv} mV | {d[\"temp\"]} C")
-          banner = f"{LT}div style=\"background:#f4f7fa;border:1px solid #d0d7de;border-left:5px solid #0052cc;border-radius:8px;padding:16px;margin:16px auto;max-width:1200px;font-family:system-ui,sans-serif;\"{GT}{LT}div style=\"display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:12px;\"{GT}{LT}strong style=\"font-size:16px;color:#1f2328;\"{GT}Ultima Leitura Continua VW ({tstr} UTC){LT}/strong{GT}{mlink}{LT}/div{GT}{LT}div style=\"display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px;\"{GT}{cards}{LT}/div{GT}{LT}/div{GT}"
+          cards = card("Quilometragem / Revisao", f"{d[\"km\"]} km (Faltam {d[\"mkm\"]} km / {d[\"mdays\"]} dias)") + card("Bateria HV / Autonomia", f"{d[\"soc\"]}% ({d[\"range\"]} km | Limite {d[\"tsoc\"]}%)") + card("Ultima Viagem Curta", f"{d[\"tdist\"]} km em {d[\"ttime\"]} min ({d[\"tcons\"]} kWh/100km | {d[\"tspd\"]} km/h)") + card("Bateria 12V e Celulas HV", f"{d[\"b12_v\"]} V (Saude {d[\"b12_soh\"]}%) | Diff {dmv} mV | {d[\"temp\"]} C")
+          banner = f"{LT}div style=\"background:#f4f7fa;border:1px solid #d0d7de;border-left:5px solid #0052cc;border-radius:8px;padding:16px;margin:16px auto;max-width:1200px;font-family:system-ui,sans-serif;\"{GT}{LT}div style=\"display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:12px;\"{GT}{LT}strong style=\"font-size:16px;color:#1f2328;\"{GT}Ultima Leitura Continua VW ({tstr} UTC){LT}/strong{GT}{mlink}{LT}/div{GT}{LT}div style=\"display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px;\"{GT}{cards}{LT}/div{GT}{LT}/div{GT}"
           idx = html.find(f"{LT}body")
           html = (html[:html.find(GT, idx)+1] + "\n" + banner + html[html.find(GT, idx)+1:]) if idx != -1 else (banner + html)
           open("index.html", "w", encoding="utf-8").write(html)
@@ -139,5 +145,5 @@ jobs:
           subject: "Dashboard VW Atualizado"
           to: ${{ secrets.EMAIL_USER }}
           from: ${{ secrets.EMAIL_USER }}
-          body: "Segue em anexo o relatorio diario atualizado do seu Volkswagen (dashboard_vw.zip) com calculo de custos a 0,12 EUR/kWh, saude da bateria 12V e localizacao GPS."
+          body: "Segue em anexo o relatorio diario atualizado do seu Volkswagen (dashboard_vw.zip) com calculo de custos a 0,12 EUR/kWh, ultima viagem, revisao, bateria 12V e localizacao GPS."
           attachments: dashboard_vw.zip
