@@ -34,7 +34,7 @@ jobs:
           repository: muanton/vw-eu-data-act-dashboard
           path: temp_dash
 
-      - name: 5. Recolher dados do portal VW
+      - name: 5. Recolher e gravar dados do portal VW
         env:
           VW_USER: ${{ secrets.VW_EMAIL }}
           VW_PASS: ${{ secrets.VW_PASSWORD }}
@@ -52,30 +52,41 @@ jobs:
                   "config": {
                     "brand": "volkswagen",
                     "username": "$VW_USER",
-                    "password": "$VW_PASS",
-                    "data_dir": "./dados",
-                    "download_dir": "./dados"
+                    "password": "$VW_PASS"
                   }
                 }
               ]
             }
           }
           EOF
-          timeout -k 5 45s carconnectivity-cli config.json list || true
-          rm -f config.json
-          
-          # Captura todos os ficheiros com o seu VIN onde quer que o conector os tenha guardado e copia para ./dados
-          find /tmp /root /home -name "*WVGZZZE20VE019570*" -type f -exec cp -n {} ./dados/ \; 2>/dev/null || true
+          cat << 'EOF' > fetch_vw.py
+          import zipfile, io, hashlib, os, sys, shutil, runpy
+
+          orig_init = zipfile.ZipFile.__init__
+          def hooked_init(self, file, *args, **kwargs):
+              if isinstance(file, io.BytesIO):
+                  data = file.getvalue()
+                  h = hashlib.md5(data).hexdigest()[:12]
+                  os.makedirs("./dados", exist_ok=True)
+                  with open(f"./dados/vw_{h}.zip", "wb") as f:
+                      f.write(data)
+              return orig_init(self, file, *args, **kwargs)
+
+          zipfile.ZipFile.__init__ = hooked_init
+          cli_path = shutil.which("carconnectivity-cli")
+          sys.argv = [cli_path, "config.json", "list"]
+          runpy.run_path(cli_path, run_name="__main__")
+          EOF
+          timeout -k 5 45s python3 fetch_vw.py || true
+          rm -f config.json fetch_vw.py
 
       - name: 6. Extrair e construir o Dashboard HTML
         run: |
-          # Limpa a pasta index_csv antiga e ficheiros temporários
           rm -rf index_csv *.csv ./dados/*.csv dashboard_vw.zip
+          ls -la ./dados
           
-          # Descompacta todos os ZIPs dentro de dados
           find ./dados -name "*.zip" -execdir unzip -o {} \;
           
-          # Junta o histórico do dia 20 com todos os ficheiros novos encontrados
           JSON_FILES=$(find ./dados -name "*.json")
           if [ -n "$JSON_FILES" ]; then
             echo "A processar os seguintes ficheiros:"
