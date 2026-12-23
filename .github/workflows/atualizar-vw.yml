@@ -60,19 +60,17 @@ jobs:
             }
           }
           EOF
-          # Fecha obrigatoriamente aos 45 segundos sem ficar pendurado
           timeout -k 5 45s carconnectivity-cli config.json list || true
           rm -f config.json
 
       - name: 6. Extrair e construir o Dashboard HTML
         run: |
-          ls -la ./dados
+          # Apaga quaisquer CSVs antigos que tenham ficado guardados no repositório
+          rm -rf *.csv ./dados/*.csv dashboard_vw.zip
+          
           find ./dados -name "*.zip" -exec unzip -o {} -d ./dados \;
           if ls ./dados/*.json 1> /dev/null 2>&1; then
-            # Gera o dashboard HTML com cálculo de custos em € (sem CSVs pesados)
             python3 build_dashboard.py ./dados/*.json -o index.html --price-kwh 0.12 --currency "€"
-            
-            # Compacta apenas o index.html num ficheiro ZIP leve e rápido
             zip -1 dashboard_vw.zip index.html
           else
             echo "Nenhum ficheiro JSON encontrado hoje."
@@ -82,12 +80,18 @@ jobs:
         run: |
           rm -f build_dashboard.py
           rm -f ./dados/*.json
+          rm -f dashboard_vw.zip
           git config --local user.email "github-actions[bot]@https://github.com"
           git config --local user.name "GitHub Actions"
           git add -A
-          git diff --quiet && git diff --staged --quiet || (git commit -m "Atualização diária VW: $(date +'%Y-%m-%d')" && git push)
+          git diff --quiet && git diff --staged --quiet || (git commit -m "Atualização diária VW (0.12€/kWh): $(date +'%Y-%m-%d')" && git push)
 
-      - name: 8. Enviar Dashboard atualizado por e-mail
+      - name: 8. Preparar anexo leve para e-mail
+        if: hashFiles('index.html') != ''
+        run: |
+          zip -1 dashboard_vw.zip index.html
+        
+      - name: 9. Enviar e-mail com anexo leve
         if: hashFiles('dashboard_vw.zip') != ''
         uses: dawidd6/action-send-mail@v3
         with:
@@ -99,5 +103,6 @@ jobs:
           subject: "Dashboard VW Atualizado"
           to: ${{ secrets.EMAIL_USER }}
           from: "GitHub VW Dashboard <${{ secrets.EMAIL_USER }}>"
-          body: "Segue em anexo o relatório diário atualizado do seu Volkswagen (dashboard_vw.zip). Basta extrair e abrir o ficheiro index.html no navegador."
+          body: "Segue em anexo o relatório diário atualizado do seu Volkswagen (dashboard_vw.zip) com cálculo de custos a 0,12 €/kWh. Basta extrair e abrir o ficheiro index.html no navegador."
           attachments: dashboard_vw.zip
+
