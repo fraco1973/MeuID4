@@ -82,12 +82,19 @@ jobs:
 
       - name: 6. Extrair e construir o Dashboard HTML
         run: |
-          rm -rf index_csv *.csv ./dados/*.csv dashboard_vw.zip
-          ls -la ./dados
+          rm -rf index_csv *.csv ./dados/*.csv dashboard_vw.zip ./dados/extraidos
+          mkdir -p ./dados/extraidos
           
-          find ./dados -name "*.zip" -execdir unzip -o {} \;
+          # Extrai cada ZIP para uma subpasta numerada própria para nenhum JSON sobrescrever o outro
+          i=1
+          for z in ./dados/*.zip; do
+            mkdir -p "./dados/extraidos/$i"
+            unzip -o "$z" -d "./dados/extraidos/$i"
+            i=$((i+1))
+          done
           
-          JSON_FILES=$(find ./dados -name "*.json")
+          # Junta todos os JSONs das subpastas num único Dashboard
+          JSON_FILES=$(find ./dados/extraidos -name "*.json")
           if [ -n "$JSON_FILES" ]; then
             echo "A processar os seguintes ficheiros:"
             echo "$JSON_FILES"
@@ -100,12 +107,13 @@ jobs:
       - name: 7. Guardar histórico e atualizar página do Dashboard
         run: |
           rm -f build_dashboard.py
-          find ./dados -name "*.json" -delete
+          rm -rf ./dados/extraidos
           rm -f dashboard_vw.zip
           git config --local user.email "github-actions[bot]@https://github.com"
           git config --local user.name "GitHub Actions"
           git add -A
           git diff --quiet && git diff --staged --quiet || (git commit -m "Atualização diária VW (0.12€/kWh): $(date +'%Y-%m-%d')" && git push)
+
 
       - name: 8. Preparar anexo leve para e-mail
         if: hashFiles('index.html') != ''
