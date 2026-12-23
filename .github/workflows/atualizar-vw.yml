@@ -64,13 +64,16 @@ jobs:
           timeout -k 5 45s carconnectivity-cli config.json list || true
           rm -f config.json
 
-      - name: 6. Extrair e construir o Dashboard HTML e CSVs
+      - name: 6. Extrair e construir o Dashboard HTML
         run: |
+          ls -la ./dados
           find ./dados -name "*.zip" -exec unzip -o {} -d ./dados \;
           if ls ./dados/*.json 1> /dev/null 2>&1; then
-            python3 build_dashboard.py ./dados/*.json -o index.html --csv --price-kwh 0.18 --currency "€"
-            # Usa compressão rápida (-1) para não demorar minutos a compactar
-            zip -1 dashboard_vw.zip index.html $(find . -maxdepth 3 -name "*.csv")
+            # Gera o dashboard HTML com cálculo de custos em € (sem CSVs pesados)
+            python3 build_dashboard.py ./dados/*.json -o index.html --price-kwh 0.18 --currency "€"
+            
+            # Compacta apenas o index.html num ficheiro ZIP leve e rápido
+            zip -1 dashboard_vw.zip index.html
           else
             echo "Nenhum ficheiro JSON encontrado hoje."
           fi
@@ -84,7 +87,7 @@ jobs:
           git add -A
           git diff --quiet && git diff --staged --quiet || (git commit -m "Atualização diária VW: $(date +'%Y-%m-%d')" && git push)
 
-      - name: 8. Enviar Dashboard e CSVs por e-mail
+      - name: 8. Enviar Dashboard atualizado por e-mail
         if: hashFiles('dashboard_vw.zip') != ''
         uses: dawidd6/action-send-mail@v3
         with:
@@ -93,8 +96,8 @@ jobs:
           secure: true
           username: ${{ secrets.EMAIL_USER }}
           password: ${{ secrets.EMAIL_PASS }}
-          subject: "Dashboard VW Atualizado + Excel CSV"
+          subject: "Dashboard VW Atualizado"
           to: ${{ secrets.EMAIL_USER }}
           from: "GitHub VW Dashboard <${{ secrets.EMAIL_USER }}>"
-          body: "Segue em anexo o relatório diário do seu Volkswagen (dashboard_vw.zip), contendo o painel visual (index.html) e as tabelas limpas em CSV prontas a abrir no Excel."
+          body: "Segue em anexo o relatório diário atualizado do seu Volkswagen (dashboard_vw.zip). Basta extrair e abrir o ficheiro index.html no navegador."
           attachments: dashboard_vw.zip
