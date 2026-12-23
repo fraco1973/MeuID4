@@ -64,13 +64,13 @@ jobs:
           timeout -k 5 45s carconnectivity-cli config.json list || true
           rm -f config.json
           
-          # Procura em todo o sistema onde o conector guardou os ficheiros com o seu VIN e copia para ./dados
+          # Captura todos os ficheiros com o seu VIN onde quer que o conector os tenha guardado e copia para ./dados
           find /tmp /root /home -name "*WVGZZZE20VE019570*" -type f -exec cp -n {} ./dados/ \; 2>/dev/null || true
 
       - name: 6. Extrair e construir o Dashboard HTML
         run: |
-          rm -rf *.csv ./dados/*.csv dashboard_vw.zip
-          ls -la ./dados
+          # Limpa a pasta index_csv antiga e ficheiros temporários
+          rm -rf index_csv *.csv ./dados/*.csv dashboard_vw.zip
           
           # Descompacta todos os ZIPs dentro de dados
           find ./dados -name "*.zip" -execdir unzip -o {} \;
@@ -115,4 +115,3 @@ jobs:
           from: "GitHub VW Dashboard <${{ secrets.EMAIL_USER }}>"
           body: "Segue em anexo o relatório diário atualizado do seu Volkswagen (dashboard_vw.zip) com cálculo de custos a 0,12 €/kWh. Basta extrair e abrir o ficheiro index.html no navegador."
           attachments: dashboard_vw.zip
-
