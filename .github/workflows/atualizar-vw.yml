@@ -12,134 +12,113 @@ jobs:
   recolher-e-gerar:
     runs-on: ubuntu-latest
     steps:
-      - name: 1. Preparar repositorio
-        uses: actions/checkout@v4
-
-      - name: 2. Configurar Python
-        uses: actions/setup-python@v5
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - run: pip install -q carconnectivity carconnectivity-cli carconnectivity-connector-vw-eu-data-act
 
-      - name: 3. Instalar bibliotecas
-        run: |
-          python -m pip install --upgrade pip
-          pip install carconnectivity carconnectivity-cli carconnectivity-connector-vw-eu-data-act
-
-      - name: 4. Descarregar gerador de dashboard
-        uses: actions/checkout@v4
-        with:
-          repository: muanton/vw-eu-data-act-dashboard
-          path: temp_dash
-
-      - name: 5. Recolher dados do portal VW
+      - name: Recolher e Gerar Dashboard
         env:
           VW_USER: ${{ secrets.VW_EMAIL }}
           VW_PASS: ${{ secrets.VW_PASSWORD }}
+          GIT_AUTHOR_NAME: "VW Bot"
+          GIT_AUTHOR_EMAIL: "bot@vw.local"
+          GIT_COMMITTER_NAME: "VW Bot"
+          GIT_COMMITTER_EMAIL: "bot@vw.local"
         run: |
-          cp temp_dash/build_dashboard.py . && rm -rf temp_dash && mkdir -p dados
-          python3 -c 'import os, json; open("config.json", "w").write(json.dumps({"carConnectivity": {"log_level": "info", "connectors": [{"type": "vw_eu_data_act", "config": {"brand": "volkswagen", "username": os.environ["VW_USER"], "password": os.environ["VW_PASS"]}}]}}))'
-          python3 -c 'import zipfile, io, hashlib, os, sys, shutil, runpy
+          cat << 'EOF' > app.py
+          import os, sys, json, glob, base64, hashlib, zipfile, io, shutil, runpy
+          LT, GT, Q = chr(60), chr(62), chr(34)
+          os.makedirs("dados", exist_ok=True)
+          open("config.json", "w").write(json.dumps({"carConnectivity": {"log_level": "info", "connectors": [{"type": "vw_eu_data_act", "config": {"brand": "volkswagen", "username": os.environ.get("VW_USER", ""), "password": os.environ.get("VW_PASS", "")}}]}}))
           orig = zipfile.ZipFile.__init__
           def hooked(self, file, *a, **kw):
               if isinstance(file, io.BytesIO) and len(file.getvalue()) > 600:
-                  data = file.getvalue()
-                  os.makedirs("./dados", exist_ok=True)
-                  open(f"./dados/vw_{hashlib.md5(data).hexdigest()[:12]}.zip", "wb").write(data)
+                  d = file.getvalue()
+                  open(f"dados/vw_{hashlib.md5(d).hexdigest()[:12]}.zip", "wb").write(d)
               return orig(self, file, *a, **kw)
           zipfile.ZipFile.__init__ = hooked
           cli = shutil.which("carconnectivity-cli")
-          sys.argv = [cli, "config.json", "list"]
-          runpy.run_path(cli, run_name="__main__")' > fetch_vw.py
-          timeout -k 5 60s python3 fetch_vw.py || true
-          rm -f config.json fetch_vw.py
-
-      - name: 6. Extrair, traduzir e construir Dashboard
-        run: |
-          rm -rf index_csv *.csv ./dados/*.csv dashboard_vw.zip ./dados/extraidos && mkdir -p ./dados/extraidos
-          i=1; for z in ./dados/*.zip; do mkdir -p "./dados/extraidos/$i"; unzip -o "$z" -d "./dados/extraidos/$i" || true; i=$((i+1)); done
-          python3 -c '
-          import glob, json, base64
-          files = sorted(glob.glob("./dados/extraidos/**/*.json", recursive=True))
-          if not files: exit(0)
-          info = {"km": "N/D", "soc": "N/D", "temp": "N/D", "range": "N/D", "b12_v": "N/D", "b12_soh": "N/D", "b12_soc": "N/D", "cmax": 0.0, "cmin": 0.0, "lat": None, "lon": None, "ts": "N/D", "tsoc": "N/D", "tdist": "N/D", "ttime": "N/D", "tcons": "N/D", "tspd": "N/D", "mdays": "N/D", "mkm": "N/D"}
-          for fp in files:
-              try: content = json.load(open(fp, "r", encoding="utf-8"))
+          if cli:
+              sys.argv = [cli, "config.json", "list"]
+              try: runpy.run_path(cli, run_name="__main__")
+              except Exception: pass
+          if os.path.exists("config.json"): os.remove("config.json")
+          shutil.rmtree("dados/extraidos", ignore_errors=True)
+          os.makedirs("dados/extraidos", exist_ok=True)
+          for i, z in enumerate(sorted(glob.glob("dados/vw_*.zip")), 1):
+              os.makedirs(f"dados/extraidos/{i}", exist_ok=True)
+              try: zipfile.ZipFile(z).extractall(f"dados/extraidos/{i}")
+              except Exception: pass
+          snaps = []
+          for fp in sorted(glob.glob("dados/extraidos/**/*.json", recursive=True)):
+              try: recs = json.load(open(fp, encoding="utf-8")).get("Data", [])
               except Exception: continue
-              recs = content.get("Data", [])
-              fts = max([r.get("timestampUtc") or (r.get("value") if r.get("dataFieldName") in ["car_captured_time", "timestamp"] and isinstance(r.get("value"), str) and "202" in r.get("value") else "") for r in recs] or [""])
-              mod = False
+              ts_l = [str(r.get("timestampUtc") or r.get("value") or "") for r in recs if str(r.get("timestampUtc") or r.get("value") or "").startswith("202")]
+              if not ts_l: continue
+              s = {"ts": max(ts_l)[:16].replace("T", " "), "km": None, "soc": None, "range": "N/D", "temp": "N/D", "b12_v": "N/D", "b12_soh": "N/D", "cmax": 0.0, "cmin": 0.0, "lat": None, "lon": None, "ctype": "N/D"}
               for r in recs:
                   fn, val = r.get("dataFieldName", ""), str(r.get("value", "")).strip()
-                  t = r.get("timestampUtc") or fts
-                  if not r.get("timestampUtc") and fts: r["timestampUtc"] = fts; mod = True
-                  if t and (info["ts"] == "N/D" or t > info["ts"]): info["ts"] = t
-                  if fn == "mileage.value" and val.isdigit(): info["km"] = f"{int(val):,}".replace(",", ".")
-                  elif fn == "battery_level_HV.value": info["soc"] = val.replace(".0", "")
-                  elif fn == "outdoor_temperature.outdoor_temperature": info["temp"] = val
-                  elif fn == "settings.target_soc": info["tsoc"] = val
-                  elif fn == "short_trip.trip_distance": info["tdist"] = val
-                  elif fn == "short_trip.travel_time": info["ttime"] = val
-                  elif fn == "short_trip.average_electric_engine_consumption": info["tcons"] = val
-                  elif fn == "short_trip.average_speed": info["tspd"] = val
-                  elif "due_in_time.current_value" in fn: info["mdays"] = val
-                  elif "due_in_distance.current_value" in fn: info["mkm"] = val
+                  if fn == "mileage.value" and val.isdigit(): s["km"] = int(val)
+                  elif fn == "battery_level_HV.value":
+                      try: s["soc"] = int(float(val))
+                      except Exception: pass
+                  elif fn == "outdoor_temperature.outdoor_temperature": s["temp"] = val
+                  elif fn == "charging_state_report.charge_type": s["ctype"] = val.replace("CHARGE_TYPE_", "")
                   elif fn == "location.latitude.value":
-                      try: info["lat"] = int(val) / 1000000.0
+                      try: s["lat"] = int(val) / 1e6
                       except Exception: pass
                   elif fn == "location.longitude.value":
-                      try: info["lon"] = int(val) / 1000000.0
+                      try: s["lon"] = int(val) / 1e6
                       except Exception: pass
-                  elif any(k in fn for k in ["Maximum_Cell_Voltage", "Minimum_Cell_Voltage", "Low_voltage_battery", "Calculated_value_range_display"]):
+                  elif any(k in fn for k in ["Maximum_Cell", "Minimum_Cell", "Low_voltage", "range_display"]):
                       try:
-                          for s in json.loads(base64.b64decode(val))["DiagnosticData"][0]["DataObjects"][0]["Values"][2]["Structure"]:
-                              p, v = s["ParamShortName"], s["Value"]
-                              if "Maximum_Cell" in fn and p == "Param_CellVolta": info["cmax"] = float(v)
-                              elif "Minimum_Cell" in fn and p == "Param_CellVolta": info["cmin"] = float(v)
-                              elif p == "Param_BatteVolta": info["b12_v"] = v
-                              elif p == "Param_BatteAgingCapac": info["b12_soh"] = v
-                              elif p == "Param_BatteStateOfCharg": info["b12_soc"] = v
-                              elif p == "Param_RangeSumDispl": info["range"] = v
+                          for it in json.loads(base64.b64decode(val))["DiagnosticData"][0]["DataObjects"][0]["Values"][2]["Structure"]:
+                              p, v = it["ParamShortName"], it["Value"]
+                              if "Maximum_Cell" in fn and p == "Param_CellVolta": s["cmax"] = float(v)
+                              elif "Minimum_Cell" in fn and p == "Param_CellVolta": s["cmin"] = float(v)
+                              elif p == "Param_BatteVolta": s["b12_v"] = v
+                              elif p == "Param_BatteAgingCapac": s["b12_soh"] = v
+                              elif p == "Param_RangeSumDispl": s["range"] = v
                       except Exception: pass
-              if mod: json.dump(content, open(fp, "w", encoding="utf-8"))
-          json.dump(info, open("latest_summary.json", "w", encoding="utf-8"))
-          '
-          JSON_FILES=$(find ./dados/extraidos -name "*.json")
-          if [ -n "$JSON_FILES" ]; then
-            python3 build_dashboard.py $JSON_FILES -o index.html --price-kwh 0.12 --currency "€"
-            python3 -c '
-          import json
-          LT, GT, Q = chr(60), chr(62), chr(34)
-          d = json.load(open("latest_summary.json", "r", encoding="utf-8"))
-          html = open("index.html", "r", encoding="utf-8").read()
-          d["dmv"] = round((d["cmax"] - d["cmin"]) * 1000, 1) if d["cmax"] and d["cmin"] else "N/D"
-          tstr = d["ts"][:16].replace("T", " ")
-          gbase = "".join(["https://", "www.", "google.", "com/maps?q="])
-          murl = gbase + str(d["lat"]) + "," + str(d["lon"]) if d["lat"] and d["lon"] else ""
-          mlink = f"{LT}a href={Q}{murl}{Q} target={Q}_blank{Q} style={Q}background:#0052cc;color:#fff;padding:6px 12px;border-radius:6px;text-decoration:none;font-weight:bold;font-size:13px;{Q}{GT}Ver Localizacao GPS{LT}/a{GT}" if murl else ""
-          cs, ls, vs = "background:#fff;padding:10px 14px;border-radius:6px;border:1px solid #e1e4e8;", "font-size:12px;color:#57606a;margin-bottom:4px;", "font-size:15px;font-weight:bold;color:#1f2328;"
-          card = lambda t, v: f"{LT}div style={Q}{cs}{Q}{GT}{LT}div style={Q}{ls}{Q}{GT}{t}{LT}/div{GT}{LT}div style={Q}{vs}{Q}{GT}{v}{LT}/div{GT}{LT}/div{GT}"
-          cards = (
-              card("Quilometragem / Revisao", "{km} km (Faltam {mkm} km / {mdays} dias)".format(**d)) +
-              card("Bateria HV / Autonomia", "{soc}% ({range} km | Limite {tsoc}%)".format(**d)) +
-              card("Ultima Viagem Curta", "{tdist} km em {ttime} min ({tcons} kWh/100km | {tspd} km/h)".format(**d)) +
-              card("Bateria 12V e Celulas HV", "{b12_v} V (Saude {b12_soh}%) | Diff {dmv} mV | {temp} C".format(**d))
-          )
-          banner = f"{LT}div style={Q}background:#f4f7fa;border:1px solid #d0d7de;border-left:5px solid #0052cc;border-radius:8px;padding:16px;margin:16px auto;max-width:1200px;font-family:system-ui,sans-serif;{Q}{GT}{LT}div style={Q}display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:12px;{Q}{GT}{LT}strong style={Q}font-size:16px;color:#1f2328;{Q}{GT}Ultima Leitura Continua VW ({tstr} UTC){LT}/strong{GT}{mlink}{LT}/div{GT}{LT}div style={Q}display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px;{Q}{GT}{cards}{LT}/div{GT}{LT}/div{GT}"
-          idx = html.find(f"{LT}body")
-          html = (html[:html.find(GT, idx)+1] + "\n" + banner + html[html.find(GT, idx)+1:]) if idx != -1 else (banner + html)
-          open("index.html", "w", encoding="utf-8").write(html)
-          '
-          fi
-
-      - name: 7. Guardar historico e preparar anexo
-        run: |
-          rm -rf build_dashboard.py latest_summary.json dashboard_vw.zip ./dados/extraidos
-          git config --local user.name "${{ github.actor }}" && git config --local user.email "${{ github.actor }}@users.noreply.local"
-          git add -A && (git diff --quiet && git diff --staged --quiet || (git commit -m "Atualizacao diaria VW: $(date +'%Y-%m-%d')" && git push))
+              if s["km"] is not None and s["soc"] is not None: snaps.append(s)
+          snaps.sort(key=lambda x: x["ts"])
+          cur = snaps[-1] if snaps else {"ts": "Aguardar", "km": 0, "soc": 0, "range": "N/D", "temp": "N/D", "b12_v": "N/D", "b12_soh": "N/D", "cmax": 0, "cmin": 0, "lat": None, "lon": None}
+          trips, charges = [], []
+          for i in range(1, len(snaps)):
+              p, c = snaps[i-1], snaps[i]
+              dkm, dsoc = c["km"] - p["km"], c["soc"] - p["soc"]
+              if dkm > 1:
+                  kwh = round(abs(dsoc) * 0.77, 1) if dsoc < 0 else 0.0
+                  trips.append(f"{LT}tr{GT}{LT}td{GT}{c['ts']}{LT}/td{GT}{LT}td{GT}{dkm} km{LT}/td{GT}{LT}td{GT}{p['soc']}%-{c['soc']}%{LT}/td{GT}{LT}td{GT}{kwh} kWh ({round(kwh/dkm*100,1) if kwh else 0} kWh/100km){LT}/td{GT}{LT}/tr{GT}")
+              elif dsoc > 2:
+                  kwh = round(dsoc * 0.77, 1)
+                  charges.append(f"{LT}tr{GT}{LT}td{GT}{c['ts']}{LT}/td{GT}{LT}td{GT}{p['soc']}%-{c['soc']}%{LT}/td{GT}{LT}td{GT}+{kwh} kWh ({c['ctype']}){LT}/td{GT}{LT}td{GT}{round(kwh*0.12,2)} EUR{LT}/td{GT}{LT}/tr{GT}")
+          dmv = round((cur["cmax"] - cur["cmin"]) * 1000, 1) if cur["cmax"] and cur["cmin"] else "N/D"
+          gurl = "".join(["https://","www.","google.","com/maps?q="]) + f"{cur['lat']},{cur['lon']}" if cur["lat"] else ""
+          gbtn = f"{LT}a href={Q}{gurl}{Q} target={Q}_blank{Q}{GT}Abrir GPS{LT}/a{GT}" if gurl else ""
+          cjs = "".join(["https://","cdn.","jsdelivr.","net/npm/chart.js"])
+          out = [
+              f"{LT}!DOCTYPE html{GT}{LT}html{GT}{LT}head{GT}{LT}meta charset={Q}utf-8{Q}{GT}{LT}script src={Q}{cjs}{Q}{GT}{LT}/script{GT}",
+              f"{LT}style{GT}body{{font-family:sans-serif;background:#f4f7fa;padding:20px}}.box{{background:#fff;padding:16px;border-radius:8px;margin-bottom:16px;border:1px solid #ddd}}.grid{{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:10px}}.card{{background:#eef4ff;padding:12px;border-radius:6px}}table{{width:100%;border-collapse:collapse}}td,th{{padding:8px;border-bottom:1px solid #eee;text-align:left}}{LT}/style{GT}{LT}/head{GT}{LT}body{GT}",
+              f"{LT}div class={Q}box{Q}{GT}{LT}h2{GT}VW ID.4 ({cur['ts']} UTC) {gbtn}{LT}/h2{GT}{LT}div class={Q}grid{Q}{GT}",
+              f"{LT}div class={Q}card{Q}{GT}Km: {LT}b{GT}{cur['km']} km{LT}/b{GT}{LT}/div{GT}{LT}div class={Q}card{Q}{GT}Bateria: {LT}b{GT}{cur['soc']}% ({cur['range']} km){LT}/b{GT}{LT}/div{GT}",
+              f"{LT}div class={Q}card{Q}{GT}12V: {LT}b{GT}{cur['b12_v']}V ({cur['b12_soh']}%){LT}/b{GT}{LT}/div{GT}{LT}div class={Q}card{Q}{GT}Celulas/Temp: {LT}b{GT}{dmv}mV | {cur['temp']}C{LT}/b{GT}{LT}/div{GT}{LT}/div{GT}{LT}/div{GT}",
+              f"{LT}div class={Q}box{Q}{GT}{LT}h3{GT}Bateria (%){LT}/h3{GT}{LT}canvas id={Q}c{Q} height={Q}80{Q}{GT}{LT}/canvas{GT}{LT}/div{GT}",
+              f"{LT}div class={Q}box{Q}{GT}{LT}h3{GT}Carregamentos (0,12 EUR/kWh){LT}/h3{GT}{LT}table{GT}{LT}tr{GT}{LT}th{GT}Data{LT}/th{GT}{LT}th{GT}Carga{LT}/th{GT}{LT}th{GT}Energia{LT}/th{GT}{LT}th{GT}Custo{LT}/th{GT}{LT}/tr{GT}{''.join(reversed(charges[-15:]))}{LT}/table{GT}{LT}/div{GT}",
+              f"{LT}div class={Q}box{Q}{GT}{LT}h3{GT}Viagens{LT}/h3{GT}{LT}table{GT}{LT}tr{GT}{LT}th{GT}Data{LT}/th{GT}{LT}th{GT}Dist{LT}/th{GT}{LT}th{GT}Bateria{LT}/th{GT}{LT}th{GT}Consumo{LT}/th{GT}{LT}/tr{GT}{''.join(reversed(trips[-15:]))}{LT}/table{GT}{LT}/div{GT}",
+              f"{LT}script{GT}new Chart(document.getElementById({Q}c{Q}),{{type:{Q}line{Q},data:{{labels:{json.dumps([x['ts'] for x in snaps[-60:]])},datasets:[{{label:{Q}SoC %{Q},data:{json.dumps([x['soc'] for x in snaps[-60:]])},borderColor:{Q}#0052cc{Q}}}]}}}});{LT}/script{GT}{LT}/body{GT}{LT}/html{GT}"
+          ]
+          open("index.html", "w", encoding="utf-8").write("".join(out))
+          shutil.rmtree("dados/extraidos", ignore_errors=True)
+          EOF
+          timeout -k 5 60s python3 app.py || true
+          rm -f app.py dashboard_vw.zip
+          git add -A && (git diff --quiet && git diff --staged --quiet || (git commit -m "Update VW" && git push))
           [ -f index.html ] && zip -1 dashboard_vw.zip index.html && echo "SMTP_HOST=$(python3 -c 'print(".".join(["smtp","gmail","com"]))')" >> $GITHUB_ENV
 
-      - name: 8. Enviar e-mail diario
-        if: hashFiles('dashboard_vw.zip') != ''
+      - if: hashFiles('dashboard_vw.zip') != ''
         uses: dawidd6/action-send-mail@v3
         with:
           server_address: ${{ env.SMTP_HOST }}
@@ -147,8 +126,9 @@ jobs:
           secure: true
           username: ${{ secrets.EMAIL_USER }}
           password: ${{ secrets.EMAIL_PASS }}
-          subject: "Dashboard VW Atualizado"
+          subject: "Dashboard VW ID.4 Atualizado"
           to: ${{ secrets.EMAIL_USER }}
           from: ${{ secrets.EMAIL_USER }}
-          body: "Segue em anexo o relatorio diario atualizado do seu Volkswagen (dashboard_vw.zip) com calculo de custos a 0,12 EUR/kWh, ultima viagem, revisao, bateria 12V e localizacao GPS."
+          body: "Segue em anexo o seu dashboard diario atualizado em tempo real."
           attachments: dashboard_vw.zip
+
