@@ -66,10 +66,12 @@ jobs:
           def hooked_init(self, file, *args, **kwargs):
               if isinstance(file, io.BytesIO):
                   data = file.getvalue()
-                  h = hashlib.md5(data).hexdigest()[:12]
-                  os.makedirs("./dados", exist_ok=True)
-                  with open(f"./dados/vw_{h}.zip", "wb") as f:
-                      f.write(data)
+                  # Ignora ficheiros vazios (_no_content_found)
+                  if len(data) > 600:
+                      h = hashlib.md5(data).hexdigest()[:12]
+                      os.makedirs("./dados", exist_ok=True)
+                      with open(f"./dados/vw_{h}.zip", "wb") as f:
+                          f.write(data)
               return orig_init(self, file, *args, **kwargs)
 
           zipfile.ZipFile.__init__ = hooked_init
@@ -77,60 +79,139 @@ jobs:
           sys.argv = [cli_path, "config.json", "list"]
           runpy.run_path(cli_path, run_name="__main__")
           EOF
-          timeout -k 5 45s python3 fetch_vw.py || true
+          timeout -k 5 60s python3 fetch_vw.py || true
           rm -f config.json fetch_vw.py
 
-      - name: 6. Extrair e construir o Dashboard HTML
+      - name: 6. Extrair, traduzir e construir o Dashboard HTML
         run: |
           rm -rf index_csv *.csv ./dados/*.csv dashboard_vw.zip ./dados/extraidos
           mkdir -p ./dados/extraidos
           
-          # Extrai cada ZIP para uma subpasta numerada própria para nenhum JSON sobrescrever o outro
           i=1
           for z in ./dados/*.zip; do
             mkdir -p "./dados/extraidos/$i"
-            unzip -o "$z" -d "./dados/extraidos/$i"
+            unzip -o "$z" -d "./dados/extraidos/$i" || true
             i=$((i+1))
           done
           
-          # Junta todos os JSONs das subpastas num único Dashboard
+          # Cria script tradutor e injetor do painel diário atualizado
+          cat << 'EOF' > enriquecer.py
+          import glob, json, base64, re
+          from datetime import datetime
+
+          files = sorted(glob.glob("./dados/extraidos/**/*.json", recursive=True))
+          if not files:
+              exit(0)
+
+          latest_info = {
+              "km": "N/D", "soc": "N/D", "temp": "N/D", "range": "N/D",
+              "b12_v": "N/D", "b12_soh": "N/D", "b12_soc": "N/D",
+              "cell_max": 0, "cell_min": 0, "lat": None, "lon": None,
+              "last_time": "N/D", "charge_state": "N/D", "target_soc": "N/D"
+          }
+
+          for fpath in files:
+              try:
+                  with open(fpath, "r", encoding="utf-8") as f:
+                      content = json.load(f)
+              except Exception:
+                  continue
+              
+              records = content.get("Data", [])
+              # Descobre a data mais recente deste ficheiro para preencher campos sem timestampUtc
+              file_ts = None
+              for r in records:
+                  ts = r.get("timestampUtc") or (r.get("value") if r.get("dataFieldName") in ["car_captured_time", "timestamp"] and isinstance(r.get("value"), str) and "202" in r.get("value") else None)
+                  if ts and (not file_ts or ts > file_ts):
+                      file_ts = ts
+
+              modified = False
+              for r in records:
+                  fn = r.get("dataFieldName", "")
+                  val = str(r.get("value", "")).strip()
+                  ts = r.get("timestampUtc") or file_ts
+
+                  # Injeta timestampUtc em registos contínuos que não o trazem para o gráfico os ler
+                  if not r.get("timestampUtc") and file_ts:
+                      r["timestampUtc"] = file_ts
+                      modified = True
+
+                  if ts and (latest_info["last_time"] == "N/D" or ts > latest_info["last_time"]):
+                      latest_info["last_time"] = ts
+
+                  if fn == "mileage.value" and val.isdigit():
+                      latest_info["km"] = f"{int(val):,}".replace(",", ".")
+                  elif fn == "battery_level_HV.value":
+                      latest_info["soc"] = val.replace(".0", "")
+                  elif fn == "outdoor_temperature.outdoor_temperature":
+                      latest_info["temp"] = val
+                  elif fn == "settings.target_soc":
+                      latest_info["target_soc"] = val
+                  elif fn == "charging_state_report.current_charge_state":
+                      latest_info["charge_state"] = val.replace("CHARGE_STATE_", "").replace("_", " ").title()
+                  elif fn == "location.latitude.value":
+                      try: latest_info["lat"] = int(val) / 1000000.0
+                      except: pass
+                  elif fn == "location.longitude.value":
+                      try: latest_info["lon"] = int(val) / 1000000.0
+                      except: pass
+                  elif "Maximum_Cell_Voltage" in fn:
+                      try:
+                          dec = json.loads(base64.b64decode(val))
+                          for s in dec["DiagnosticData"][0]["DataObjects"][0]["Values"][2]["Structure"]:
+                              if s["ParamShortName"] == "Param_CellVolta":
+                                  latest_info["cell_max"] = float(s["Value"])
+                      except: pass
+                  elif "Minimum_Cell_Voltage" in fn:
+                      try:
+                          dec = json.loads(base64.b64decode(val))
+                          for s in dec["DiagnosticData"][0]["DataObjects"][0]["Values"][2]["Structure"]:
+                              if s["ParamShortName"] == "Param_CellVolta":
+                                  latest_info["cell_min"] = float(s["Value"])
+                      except: pass
+                  elif "Low_voltage_battery" in fn:
+                      try:
+                          dec = json.loads(base64.b64decode(val))
+                          for s in dec["DiagnosticData"][0]["DataObjects"][0]["Values"][2]["Structure"]:
+                              if s["ParamShortName"] == "Param_BatteVolta": latest_info["b12_v"] = s["Value"]
+                              elif s["ParamShortName"] == "Param_BatteAgingCapac": latest_info["b12_soh"] = s["Value"]
+                              elif s["ParamShortName"] == "Param_BatteStateOfCharg": latest_info["b12_soc"] = s["Value"]
+                      except: pass
+                  elif "Calculated_value_range_display" in fn:
+                      try:
+                          dec = json.loads(base64.b64decode(val))
+                          for s in dec["DiagnosticData"][0]["DataObjects"][0]["Values"][2]["Structure"]:
+                              if s["ParamShortName"] == "Param_RangeSumDispl": latest_info["range"] = s["Value"]
+                      except: pass
+
+              if modified:
+                  with open(fpath, "w", encoding="utf-8") as f:
+                      json.dump(content, f)
+
+          with open("latest_summary.json", "w", encoding="utf-8") as f:
+              json.dump(latest_info, f)
+          EOF
+          python3 enriquecer.py
+          
           JSON_FILES=$(find ./dados/extraidos -name "*.json")
           if [ -n "$JSON_FILES" ]; then
-            echo "A processar os seguintes ficheiros:"
-            echo "$JSON_FILES"
             python3 build_dashboard.py $JSON_FILES -o index.html --price-kwh 0.12 --currency "€"
-            zip -1 dashboard_vw.zip index.html
-          else
-            echo "Nenhum ficheiro JSON encontrado hoje."
-          fi
+            
+            # Injeta o cartão de Estado Atual + Bateria 12V + GPS no topo do index.html
+            cat << 'EOF' > injetar_html.py
+          import json
+          with open("latest_summary.json", "r", encoding="utf-8") as f:
+              d = json.load(f)
+          with open("index.html", "r", encoding="utf-8") as f:
+              html = f.read()
 
-      - name: 7. Guardar histórico e atualizar página do Dashboard
-        run: |
-          rm -f build_dashboard.py
-          rm -rf ./dados/extraidos
-          rm -f dashboard_vw.zip
-          git config --local user.email "github-actions[bot]@https://github.com"
-          git config --local user.name "GitHub Actions"
-          git add -A
-          git diff --quiet && git diff --staged --quiet || (git commit -m "Atualização diária VW (0.12€/kWh): $(date +'%Y-%m-%d')" && git push)
+          diff_mv = round((d["cell_max"] - d["cell_min"]) * 1000, 1) if d["cell_max"] and d["cell_min"] else "N/D"
+          maps_btn = f'<a href="https://google.com{d["lat"]},{d["lon"]}" target="_blank" style="background:#0052cc;color:#fff;padding:6px 12px;border-radius:6px;text-decoration:none;font-weight:bold;font-size:13px;">📍 Ver Localização GPS</a>' if d["lat"] and d["lon"] else ""
 
-
-      - name: 8. Preparar anexo leve para e-mail
-        if: hashFiles('index.html') != ''
-        run: |
-          zip -1 dashboard_vw.zip index.html
-        
-      - name: 9. Enviar e-mail com anexo leve
-        if: hashFiles('dashboard_vw.zip') != ''
-        uses: dawidd6/action-send-mail@v3
-        with:
-          server_address: ${{ format('{0}{1}', 'smtp.', 'gmail.com') }}
-          server_port: 465
-          secure: true
-          username: ${{ secrets.EMAIL_USER }}
-          password: ${{ secrets.EMAIL_PASS }}
-          subject: "Dashboard VW Atualizado"
-          to: ${{ secrets.EMAIL_USER }}
-          from: "GitHub VW Dashboard <${{ secrets.EMAIL_USER }}>"
-          body: "Segue em anexo o relatório diário atualizado do seu Volkswagen (dashboard_vw.zip) com cálculo de custos a 0,12 €/kWh. Basta extrair e abrir o ficheiro index.html no navegador."
-          attachments: dashboard_vw.zip
+          banner = f'''
+          <div style="background:#f4f7fa;border:1px solid #d0d7de;border-left:5px solid #0052cc;border-radius:8px;padding:16px;margin:16px auto;max-width:1200px;font-family:system-ui,-apple-system,sans-serif;">
+            <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:12px;">
+              <strong style="font-size:16px;color:#1f2328;">⚡ Última Leitura Contínua VW ({d["last_time"][:16].replace("T", " ")} UTC)</strong>
+              {maps_btn}
+            </div>
+            <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px;font-size:14px;">
