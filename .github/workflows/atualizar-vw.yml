@@ -53,6 +53,7 @@ jobs:
                     "brand": "volkswagen",
                     "username": "$VW_USER",
                     "password": "$VW_PASS",
+                    "data_dir": "./dados",
                     "download_dir": "./dados"
                   }
                 }
@@ -62,15 +63,19 @@ jobs:
           EOF
           timeout -k 5 45s carconnectivity-cli config.json list || true
           rm -f config.json
+          
+          # Procura em todo o sistema onde o conector guardou os ficheiros com o seu VIN e copia para ./dados
+          find /tmp /root /home -name "*WVGZZZE20VE019570*" -type f -exec cp -n {} ./dados/ \; 2>/dev/null || true
 
       - name: 6. Extrair e construir o Dashboard HTML
         run: |
           rm -rf *.csv ./dados/*.csv dashboard_vw.zip
+          ls -la ./dados
           
-          # Descompacta todos os ZIPs (na pasta dados e nas subpastas do veículo)
+          # Descompacta todos os ZIPs dentro de dados
           find ./dados -name "*.zip" -execdir unzip -o {} \;
           
-          # Encontra TODOS os ficheiros JSON (histórico + novos das subpastas) e junta-os no Dashboard
+          # Junta o histórico do dia 20 com todos os ficheiros novos encontrados
           JSON_FILES=$(find ./dados -name "*.json")
           if [ -n "$JSON_FILES" ]; then
             echo "A processar os seguintes ficheiros:"
