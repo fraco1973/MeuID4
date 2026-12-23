@@ -70,7 +70,7 @@ jobs:
           find ./dados -name "*.zip" -exec unzip -o {} -d ./dados \;
           if ls ./dados/*.json 1> /dev/null 2>&1; then
             # Gera o dashboard HTML com cálculo de custos em € (sem CSVs pesados)
-            python3 build_dashboard.py ./dados/*.json -o index.html --price-kwh 0.18 --currency "€"
+            python3 build_dashboard.py ./dados/*.json -o index.html --price-kwh 0.12 --currency "€"
             
             # Compacta apenas o index.html num ficheiro ZIP leve e rápido
             zip -1 dashboard_vw.zip index.html
