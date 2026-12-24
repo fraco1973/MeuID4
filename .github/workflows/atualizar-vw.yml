@@ -35,7 +35,6 @@ jobs:
           txt = open(p, encoding="utf-8").read()
           for skip in ["soc.csv", "odometer.csv", "power_curves.csv"]:
               txt = txt.replace(f"\"{skip}\"", f"\"/dev/null\" # {skip}")
-              txt = txt.replace(f"\x27{skip}\x27", f"\x27/dev/null\x27 # {skip}")
           open(p, "w", encoding="utf-8").write(txt)
           '
           
