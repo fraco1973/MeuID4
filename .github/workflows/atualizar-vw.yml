@@ -24,14 +24,22 @@ jobs:
           repository: muanton/vw-eu-data-act-dashboard
           path: temp_dash
 
-      - name: 4. Gerar Dashboard e 4 CSVs leves
+      - name: 4. Gerar Dashboard e 4 CSVs leves (Rapido)
         run: |
           mkdir -p extraidos
           unzip -o ./dados/*.zip -d ./extraidos
-          python3 temp_dash/build_dashboard.py ./extraidos/*.json -o index.html --csv --price-kwh 0.12 --currency "€"
           
-          # Apaga os 3 CSVs gigantes (soc, odometer, power_curves) e mantem apenas os 4 leves
-          find . -type f \( -name "*soc*.csv" -o -name "*odometer*.csv" -o -name "*power_curves*.csv" \) -delete
+          # Impede o script de escrever os 3 CSVs gigantes que demoram 45 minutos
+          python3 -c '
+          p = "temp_dash/build_dashboard.py"
+          txt = open(p, encoding="utf-8").read()
+          for skip in ["soc.csv", "odometer.csv", "power_curves.csv"]:
+              txt = txt.replace(f"\"{skip}\"", f"\"/dev/null\" # {skip}")
+              txt = txt.replace(f"\x27{skip}\x27", f"\x27/dev/null\x27 # {skip}")
+          open(p, "w", encoding="utf-8").write(txt)
+          '
+          
+          python3 temp_dash/build_dashboard.py ./extraidos/*.json -o index.html --csv --price-kwh 0.12 --currency "€"
           
           # Junta o index.html e os 4 CSVs leves num unico anexo
           zip -1 relatorio_vw.zip index.html $(find . -maxdepth 3 -name "*.csv")
