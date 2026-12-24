@@ -41,7 +41,7 @@ jobs:
           python3 temp_dash/build_dashboard.py ./extraidos/*.json -o index.html --csv --price-kwh 0.12 --currency "€"
           
           # Junta o index.html e os 4 CSVs leves num unico anexo
-          zip -1 relatorio_vw.zip index.html $(find . -maxdepth 3 -name "*.csv")
+          zip -j -1 relatorio_vw.zip index.html index_csv/charges.csv index_csv/trips.csv index_csv/charged_monthly.csv index_csv/capacity_estimates.csv
           echo "SMTP_HOST=$(python3 -c 'print(".".join(["smtp","gmail","com"]))')" >> $GITHUB_ENV
 
       - name: 5. Enviar por e-mail
