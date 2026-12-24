@@ -29,12 +29,12 @@ jobs:
           mkdir -p extraidos
           unzip -o ./dados/*.zip -d ./extraidos
           
-          # Impede o script de escrever os 3 CSVs gigantes que demoram 45 minutos
+          # Impede o script de escrever os 3 CSVs gigantes sem quebrar a sintaxe
           python3 -c '
           p = "temp_dash/build_dashboard.py"
           txt = open(p, encoding="utf-8").read()
           for skip in ["soc.csv", "odometer.csv", "power_curves.csv"]:
-              txt = txt.replace(f"\"{skip}\"", f"\"/dev/null\" # {skip}")
+              txt = txt.replace(f"\"{skip}\"", "\"/dev/null\"")
           open(p, "w", encoding="utf-8").write(txt)
           '
           
