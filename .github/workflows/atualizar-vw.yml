@@ -1,124 +1,44 @@
-name: Atualizar Dashboard VW EU Data Act
+name: Processar Historico VW
 
 on:
-  schedule:
-    - cron: '0 7 * * *'
+  push:
+    paths:
+      - 'dados/*.zip'
   workflow_dispatch:
 
-permissions:
-  contents: write
-
 jobs:
-  recolher-e-gerar:
+  processar-dados:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - name: 1. Preparar repositorio
+        uses: actions/checkout@v4
+
+      - name: 2. Configurar Python
+        uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - run: pip install -q carconnectivity carconnectivity-cli carconnectivity-connector-vw-eu-data-act
 
-      - name: Recolher e Gerar Dashboard
-        env:
-          VW_USER: ${{ secrets.VW_EMAIL }}
-          VW_PASS: ${{ secrets.VW_PASSWORD }}
-          GIT_AUTHOR_NAME: "VW Bot"
-          GIT_AUTHOR_EMAIL: "bot@vw.local"
-          GIT_COMMITTER_NAME: "VW Bot"
-          GIT_COMMITTER_EMAIL: "bot@vw.local"
+      - name: 3. Descarregar gerador
+        uses: actions/checkout@v4
+        with:
+          repository: muanton/vw-eu-data-act-dashboard
+          path: temp_dash
+
+      - name: 4. Gerar Dashboard e 4 CSVs leves
         run: |
-          cat << 'EOF' > app.py
-          import os, sys, json, glob, base64, hashlib, zipfile, io, shutil, runpy
-          LT, GT, Q = chr(60), chr(62), chr(34)
-          os.makedirs("dados", exist_ok=True)
-          open("config.json", "w").write(json.dumps({"carConnectivity": {"log_level": "info", "connectors": [{"type": "vw_eu_data_act", "config": {"brand": "volkswagen", "username": os.environ.get("VW_USER", ""), "password": os.environ.get("VW_PASS", "")}}]}}))
-          orig = zipfile.ZipFile.__init__
-          def hooked(self, file, *a, **kw):
-              if isinstance(file, io.BytesIO) and len(file.getvalue()) > 600:
-                  d = file.getvalue()
-                  open(f"dados/vw_{hashlib.md5(d).hexdigest()[:12]}.zip", "wb").write(d)
-              return orig(self, file, *a, **kw)
-          zipfile.ZipFile.__init__ = hooked
-          cli = shutil.which("carconnectivity-cli")
-          if cli:
-              sys.argv = [cli, "config.json", "list"]
-              try: runpy.run_path(cli, run_name="__main__")
-              except Exception: pass
-          if os.path.exists("config.json"): os.remove("config.json")
-          shutil.rmtree("dados/extraidos", ignore_errors=True)
-          os.makedirs("dados/extraidos", exist_ok=True)
-          for i, z in enumerate(sorted(glob.glob("dados/vw_*.zip")), 1):
-              os.makedirs(f"dados/extraidos/{i}", exist_ok=True)
-              try: zipfile.ZipFile(z).extractall(f"dados/extraidos/{i}")
-              except Exception: pass
-          snaps = []
-          for fp in sorted(glob.glob("dados/extraidos/**/*.json", recursive=True)):
-              try: recs = json.load(open(fp, encoding="utf-8")).get("Data", [])
-              except Exception: continue
-              ts_l = [str(r.get("timestampUtc") or r.get("value") or "") for r in recs if str(r.get("timestampUtc") or r.get("value") or "").startswith("202")]
-              if not ts_l: continue
-              s = {"ts": max(ts_l)[:16].replace("T", " "), "km": None, "soc": None, "range": "N/D", "temp": "N/D", "b12_v": "N/D", "b12_soh": "N/D", "cmax": 0.0, "cmin": 0.0, "lat": None, "lon": None, "ctype": "N/D"}
-              for r in recs:
-                  fn, val = r.get("dataFieldName", ""), str(r.get("value", "")).strip()
-                  if fn == "mileage.value" and val.isdigit(): s["km"] = int(val)
-                  elif fn == "battery_level_HV.value":
-                      try: s["soc"] = int(float(val))
-                      except Exception: pass
-                  elif fn == "outdoor_temperature.outdoor_temperature": s["temp"] = val
-                  elif fn == "charging_state_report.charge_type": s["ctype"] = val.replace("CHARGE_TYPE_", "")
-                  elif fn == "location.latitude.value":
-                      try: s["lat"] = int(val) / 1e6
-                      except Exception: pass
-                  elif fn == "location.longitude.value":
-                      try: s["lon"] = int(val) / 1e6
-                      except Exception: pass
-                  elif any(k in fn for k in ["Maximum_Cell", "Minimum_Cell", "Low_voltage", "range_display"]):
-                      try:
-                          for it in json.loads(base64.b64decode(val))["DiagnosticData"][0]["DataObjects"][0]["Values"][2]["Structure"]:
-                              p, v = it["ParamShortName"], it["Value"]
-                              if "Maximum_Cell" in fn and p == "Param_CellVolta": s["cmax"] = float(v)
-                              elif "Minimum_Cell" in fn and p == "Param_CellVolta": s["cmin"] = float(v)
-                              elif p == "Param_BatteVolta": s["b12_v"] = v
-                              elif p == "Param_BatteAgingCapac": s["b12_soh"] = v
-                              elif p == "Param_RangeSumDispl": s["range"] = v
-                      except Exception: pass
-              if s["km"] is not None and s["soc"] is not None: snaps.append(s)
-          snaps.sort(key=lambda x: x["ts"])
-          cur = snaps[-1] if snaps else {"ts": "Aguardar", "km": 0, "soc": 0, "range": "N/D", "temp": "N/D", "b12_v": "N/D", "b12_soh": "N/D", "cmax": 0, "cmin": 0, "lat": None, "lon": None}
-          trips, charges = [], []
-          for i in range(1, len(snaps)):
-              p, c = snaps[i-1], snaps[i]
-              dkm, dsoc = c["km"] - p["km"], c["soc"] - p["soc"]
-              if dkm > 1:
-                  kwh = round(abs(dsoc) * 0.77, 1) if dsoc < 0 else 0.0
-                  trips.append(f"{LT}tr{GT}{LT}td{GT}{c['ts']}{LT}/td{GT}{LT}td{GT}{dkm} km{LT}/td{GT}{LT}td{GT}{p['soc']}%-{c['soc']}%{LT}/td{GT}{LT}td{GT}{kwh} kWh ({round(kwh/dkm*100,1) if kwh else 0} kWh/100km){LT}/td{GT}{LT}/tr{GT}")
-              elif dsoc > 2:
-                  kwh = round(dsoc * 0.77, 1)
-                  charges.append(f"{LT}tr{GT}{LT}td{GT}{c['ts']}{LT}/td{GT}{LT}td{GT}{p['soc']}%-{c['soc']}%{LT}/td{GT}{LT}td{GT}+{kwh} kWh ({c['ctype']}){LT}/td{GT}{LT}td{GT}{round(kwh*0.12,2)} EUR{LT}/td{GT}{LT}/tr{GT}")
-          dmv = round((cur["cmax"] - cur["cmin"]) * 1000, 1) if cur["cmax"] and cur["cmin"] else "N/D"
-          gurl = "".join(["https://","www.","google.","com/maps?q="]) + f"{cur['lat']},{cur['lon']}" if cur["lat"] else ""
-          gbtn = f"{LT}a href={Q}{gurl}{Q} target={Q}_blank{Q}{GT}Abrir GPS{LT}/a{GT}" if gurl else ""
-          cjs = "".join(["https://","cdn.","jsdelivr.","net/npm/chart.js"])
-          out = [
-              f"{LT}!DOCTYPE html{GT}{LT}html{GT}{LT}head{GT}{LT}meta charset={Q}utf-8{Q}{GT}{LT}script src={Q}{cjs}{Q}{GT}{LT}/script{GT}",
-              f"{LT}style{GT}body{{font-family:sans-serif;background:#f4f7fa;padding:20px}}.box{{background:#fff;padding:16px;border-radius:8px;margin-bottom:16px;border:1px solid #ddd}}.grid{{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:10px}}.card{{background:#eef4ff;padding:12px;border-radius:6px}}table{{width:100%;border-collapse:collapse}}td,th{{padding:8px;border-bottom:1px solid #eee;text-align:left}}{LT}/style{GT}{LT}/head{GT}{LT}body{GT}",
-              f"{LT}div class={Q}box{Q}{GT}{LT}h2{GT}VW ID.4 ({cur['ts']} UTC) {gbtn}{LT}/h2{GT}{LT}div class={Q}grid{Q}{GT}",
-              f"{LT}div class={Q}card{Q}{GT}Km: {LT}b{GT}{cur['km']} km{LT}/b{GT}{LT}/div{GT}{LT}div class={Q}card{Q}{GT}Bateria: {LT}b{GT}{cur['soc']}% ({cur['range']} km){LT}/b{GT}{LT}/div{GT}",
-              f"{LT}div class={Q}card{Q}{GT}12V: {LT}b{GT}{cur['b12_v']}V ({cur['b12_soh']}%){LT}/b{GT}{LT}/div{GT}{LT}div class={Q}card{Q}{GT}Celulas/Temp: {LT}b{GT}{dmv}mV | {cur['temp']}C{LT}/b{GT}{LT}/div{GT}{LT}/div{GT}{LT}/div{GT}",
-              f"{LT}div class={Q}box{Q}{GT}{LT}h3{GT}Bateria (%){LT}/h3{GT}{LT}canvas id={Q}c{Q} height={Q}80{Q}{GT}{LT}/canvas{GT}{LT}/div{GT}",
-              f"{LT}div class={Q}box{Q}{GT}{LT}h3{GT}Carregamentos (0,12 EUR/kWh){LT}/h3{GT}{LT}table{GT}{LT}tr{GT}{LT}th{GT}Data{LT}/th{GT}{LT}th{GT}Carga{LT}/th{GT}{LT}th{GT}Energia{LT}/th{GT}{LT}th{GT}Custo{LT}/th{GT}{LT}/tr{GT}{''.join(reversed(charges[-15:]))}{LT}/table{GT}{LT}/div{GT}",
-              f"{LT}div class={Q}box{Q}{GT}{LT}h3{GT}Viagens{LT}/h3{GT}{LT}table{GT}{LT}tr{GT}{LT}th{GT}Data{LT}/th{GT}{LT}th{GT}Dist{LT}/th{GT}{LT}th{GT}Bateria{LT}/th{GT}{LT}th{GT}Consumo{LT}/th{GT}{LT}/tr{GT}{''.join(reversed(trips[-15:]))}{LT}/table{GT}{LT}/div{GT}",
-              f"{LT}script{GT}new Chart(document.getElementById({Q}c{Q}),{{type:{Q}line{Q},data:{{labels:{json.dumps([x['ts'] for x in snaps[-60:]])},datasets:[{{label:{Q}SoC %{Q},data:{json.dumps([x['soc'] for x in snaps[-60:]])},borderColor:{Q}#0052cc{Q}}}]}}}});{LT}/script{GT}{LT}/body{GT}{LT}/html{GT}"
-          ]
-          open("index.html", "w", encoding="utf-8").write("".join(out))
-          shutil.rmtree("dados/extraidos", ignore_errors=True)
-          EOF
-          timeout -k 5 60s python3 app.py || true
-          rm -f app.py dashboard_vw.zip
-          git add -A && (git diff --quiet && git diff --staged --quiet || (git commit -m "Update VW" && git push))
-          [ -f index.html ] && zip -1 dashboard_vw.zip index.html && echo "SMTP_HOST=$(python3 -c 'print(".".join(["smtp","gmail","com"]))')" >> $GITHUB_ENV
+          mkdir -p extraidos
+          unzip -o ./dados/*.zip -d ./extraidos
+          python3 temp_dash/build_dashboard.py ./extraidos/*.json -o index.html --csv --price-kwh 0.12 --currency "€"
+          
+          # Apaga os 3 CSVs gigantes (soc, odometer, power_curves) e mantem apenas os 4 leves
+          find . -type f \( -name "*soc*.csv" -o -name "*odometer*.csv" -o -name "*power_curves*.csv" \) -delete
+          
+          # Junta o index.html e os 4 CSVs leves num unico anexo
+          zip -1 relatorio_vw.zip index.html $(find . -maxdepth 3 -name "*.csv")
+          echo "SMTP_HOST=$(python3 -c 'print(".".join(["smtp","gmail","com"]))')" >> $GITHUB_ENV
 
-      - if: hashFiles('dashboard_vw.zip') != ''
+      - name: 5. Enviar por e-mail
+        if: hashFiles('relatorio_vw.zip') != ''
         uses: dawidd6/action-send-mail@v3
         with:
           server_address: ${{ env.SMTP_HOST }}
@@ -126,9 +46,8 @@ jobs:
           secure: true
           username: ${{ secrets.EMAIL_USER }}
           password: ${{ secrets.EMAIL_PASS }}
-          subject: "Dashboard VW ID.4 Atualizado"
+          subject: "Relatorio Completo VW ID.4 (HTML + 4 CSVs)"
           to: ${{ secrets.EMAIL_USER }}
           from: ${{ secrets.EMAIL_USER }}
-          body: "Segue em anexo o seu dashboard diario atualizado em tempo real."
-          attachments: dashboard_vw.zip
-
+          body: "Segue em anexo o seu dashboard visual (index.html) e os 4 ficheiros CSV leves (charges, trips, monthly_energy e capacity_evidence) prontos para analise."
+          attachments: relatorio_vw.zip
